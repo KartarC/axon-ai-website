@@ -64,3 +64,19 @@ test('PDF has one page and customer projection excludes internal rates',async()=
  q.terms='Long terms '.repeat(1000);await assert.rejects(()=>quotePdf(q),/too much text/)
  q.result.identity={};await assert.rejects(()=>quotePdf(q),/company and user profiles/)
 })
+
+
+test('operator processing and batch loading costs work in both methods without adding energy time',async()=>{
+ const src={...await source(),totalSeconds:3600};
+ for(const method of ['shop','hans']){
+  const base=calculate(src,rates({method}));
+  const result=calculate(src,rates({method,operatorHourly:'30',loadingMinutes:'20'}));
+  assert.equal(result.complete,true);assert.equal(result.usage.operatorMinutes,80);
+  assert.equal(result.components.find(c=>c.name==='Operator labor (processing + loading)').amount,40);
+  assert.equal(result.basis,Number((base.basis+40).toFixed(2)));assert.equal(result.usage.energyKwh,base.usage.energyKwh);
+  assert.equal(calculate(src,rates({method,loadingMinutes:'20'})).complete,false);
+  assert.equal(calculate(src,rates({method,operatorHourly:'0',loadingMinutes:'20'})).basis,base.basis);
+ }
+ assert.throws(()=>calculate(src,rates({operatorHourly:'-1'})));
+ assert.throws(()=>calculate(src,rates({loadingMinutes:'-1'})));
+});

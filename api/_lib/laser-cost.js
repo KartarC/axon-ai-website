@@ -1,7 +1,7 @@
 const Decimal = require('decimal.js')
 const D = Decimal.clone({ precision:32, rounding:Decimal.ROUND_HALF_UP })
 function bad(message) { const e=new Error(message); e.status=400; throw e }
-const numeric=['sheetPrice','pricePerKg','density','remnantCredit','machineHourly','setupMinutes','setupHourly','laborMinutes','laborHourly','otherCost','packPrice','bottles','volumePerBottle','usablePct','gasUnitPrice','gasFlowLmin','pierceFlowLmin','purgeSeconds','gasManualCost','powerKw','energyPrice','electricityManualCost','percentage','minimumCharge']
+const numeric=['operatorHourly','loadingMinutes','sheetPrice','pricePerKg','density','remnantCredit','machineHourly','setupMinutes','setupHourly','laborMinutes','laborHourly','otherCost','packPrice','bottles','volumePerBottle','usablePct','gasUnitPrice','gasFlowLmin','pierceFlowLmin','purgeSeconds','gasManualCost','powerKw','energyPrice','electricityManualCost','percentage','minimumCharge']
 const choices={ method:['shop','hans'],materialMode:['sheet','kg','customer'],gasMode:['pack','unit','manual','included'],electricityMode:['estimate','manual','included'],pricing:['margin','markup'] }
 function normalizeRates(input) {
   if (!input || typeof input!=='object' || Array.isArray(input)) bad('Enter costing settings.')
@@ -43,6 +43,16 @@ function calculate(source, input) {
       const rate=minutes&&minutes.isZero()?new D(0):get(hourlyKey,name+' hourly cost')
       add(name,minutes&&rate?minutes.times(rate).div(60):null)
     }
+  }
+  // New optional inputs preserve historical quote calculations when absent.
+  const loading=new D(rates.loadingMinutes||0), operator= rates.operatorHourly===null?null:new D(rates.operatorHourly)
+  if(operator!==null || loading.gt(0)) {
+    const minutes=new D(source.totalSeconds).div(60).plus(loading)
+    usage.operatorMinutes=minutes.toDecimalPlaces(6).toNumber()
+    usage.loadingMinutes=loading.toNumber()
+    if(operator===null)missing.push('Operator cost per hour (enter 0 only if included elsewhere)')
+    add('Operator labor (processing + loading)',operator===null?null:minutes.times(operator).div(60))
+    if(operator && operator.gt(0))warnings.push('Operator labor covers report processing plus loading time. Exclude this labor from machine rates, setup, additional labor and Han’s charges to avoid counting it twice. Loading time does not add machine or electricity charges.')
   }
   let gas=null
   if(rates.gasMode==='included') {gas=new D(0);if(!rates.gasReason)missing.push('Reason gas is included elsewhere or excluded');warnings.push('Gas is included elsewhere or excluded: '+rates.gasReason)}
