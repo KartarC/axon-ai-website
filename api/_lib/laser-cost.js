@@ -1,11 +1,12 @@
 const Decimal = require('decimal.js')
 const D = Decimal.clone({ precision:32, rounding:Decimal.ROUND_HALF_UP })
 function bad(message) { const e=new Error(message); e.status=400; throw e }
-const numeric=['gasPressureBar','nozzleDiameterMm','headHeightMm','packVolume','operatorHourly','loadingMinutes','sheetPrice','pricePerKg','density','remnantCredit','machineHourly','setupMinutes','setupHourly','laborMinutes','laborHourly','otherCost','packPrice','bottles','volumePerBottle','usablePct','gasUnitPrice','gasFlowLmin','pierceFlowLmin','purgeSeconds','gasManualCost','powerKw','energyPrice','electricityManualCost','percentage','minimumCharge']
+const numeric=['requestedQuantity','loadPerSheet','unloadPerSheet','exchangePerRun','partSetupMinutes','overlapPct','attendancePct','idlePowerKw','gasPressureBar','nozzleDiameterMm','headHeightMm','packVolume','operatorHourly','loadingMinutes','sheetPrice','pricePerKg','density','remnantCredit','machineHourly','setupMinutes','setupHourly','laborMinutes','laborHourly','otherCost','packPrice','bottles','volumePerBottle','usablePct','gasUnitPrice','gasFlowLmin','pierceFlowLmin','purgeSeconds','gasManualCost','powerKw','energyPrice','electricityManualCost','percentage','minimumCharge']
 const choices={ method:['shop','hans'],materialMode:['sheet','kg','customer'],gasMode:['pack','unit','manual','included'],electricityMode:['estimate','manual','included'],pricing:['margin','markup'] }
 function normalizeRates(input) {
   if (!input || typeof input!=='object' || Array.isArray(input)) bad('Enter costing settings.')
   const r={}
+  for(const [key,options]of Object.entries({machineType:['unspecified','fiber','co2','plasma','other'],tableMode:['unspecified','single','dual'],automation:['unspecified','none','load','load_unload'],gasVolumeUnit:['m3','litres']})){r[key]=input[key]||options[0];if(!options.includes(r[key]))bad('Invalid '+key+'.')}
   r.gasVolumeBasis=input.gasVolumeBasis||'bottle';if(!['bottle','pack'].includes(r.gasVolumeBasis))bad('Choose gas volume basis.')
   for (const [key,allowed] of Object.entries(choices)) { if (!allowed.includes(input[key])) bad(`Choose ${key}.`); r[key]=input[key] }
   if (!['CAD','USD','EUR','GBP'].includes(input.currency)) bad('Choose a supported currency. Currency conversion is not automatic.')
@@ -16,13 +17,15 @@ function normalizeRates(input) {
     if (!['string','number'].includes(typeof v) || !/^\d+(?:\.\d{1,8})?$/.test(String(v)) || !Number.isFinite(+v) || +v>1e8) bad(`Invalid ${key}; use a non-negative number with at most 8 decimal places.`)
     r[key]=new D(v).toString()
   }
-  for (const key of ['gasReason','electricityReason','nozzleType','flowReference']) { if (input[key]!=null && typeof input[key]!=='string') bad(`Invalid ${key}.`);r[key]=(input[key]||'').trim().slice(0,300) }
+  for (const key of ['gasReason','electricityReason','nozzleType','flowReference','machineModel']) { if (input[key]!=null && typeof input[key]!=='string') bad(`Invalid ${key}.`);r[key]=(input[key]||'').trim().slice(0,300) }
   if (r.usablePct!==null && (+r.usablePct<=0 || +r.usablePct>100)) bad('Usable gas must be greater than 0% and at most 100%.')
   if (r.bottles!==null && (!Number.isInteger(+r.bottles)||+r.bottles<1)) bad('Bottle count must be a positive whole number.')
   if (r.percentage!==null && (r.pricing==='margin'?+r.percentage>=100:+r.percentage>1000)) bad('Margin must be below 100%; markup must not exceed 1000%.')
+  if(r.requestedQuantity!==null&&(!Number.isInteger(+r.requestedQuantity)||+r.requestedQuantity<1))bad('Requested quantity must be a positive whole number.');
+  for(const key of ['overlapPct','attendancePct'])if(r[key]!==null&&+r[key]>100)bad(key+' cannot exceed 100%.');
   return r
 }
-function calculate(source, input) {
+function calculateBase(source, input) {
   const rates=normalizeRates(input), missing=[], warnings=[...(source.warnings||[])], components=[], usage={}
   const get=(key,label,positive=false)=>{if(rates[key]===null || (positive && +rates[key]===0)){missing.push(label);return null};return new D(rates[key])}
   const add=(name,value)=>{components.push({name,amount:value===null?null:value.toDecimalPlaces(2).toNumber()})}
@@ -63,7 +66,7 @@ function calculate(source, input) {
     if(rates.gasMode==='unit')unit=get('gasUnitPrice','Gas price per standard m³')
     else {
       const pack=get('packPrice','Bottle pack refill price'),bottles=get('bottles','Bottles per pack',true),volume=rates.gasVolumeBasis==='pack'?get('packVolume','Standard m³ of gas for the whole pack',true):get('volumePerBottle','Standard m³ of gas per bottle',true),usable=get('usablePct','Usable gas percentage',true)
-      if(pack&&bottles&&volume&&usable){const available=(rates.gasVolumeBasis==='pack'?volume:bottles.times(volume)).times(usable).div(100);usage.packUsableM3=available.toDecimalPlaces(6).toNumber();unit=pack.div(available)}
+      if(pack&&bottles&&volume&&usable){const available=(rates.gasVolumeBasis==='pack'?volume:bottles.times(volume)).times(usable).div(100).div(rates.gasVolumeUnit==='litres'?1000:1);usage.packUsableM3=available.toDecimalPlaces(6).toNumber();unit=pack.div(available)}
     }
     const cut=get('gasFlowLmin','Cutting gas flow in standard L/min'),pierce=get('pierceFlowLmin','Piercing gas flow in standard L/min'),purge=get('purgeSeconds','Additional gas-on seconds (enter 0 if none)')
     if(unit&&cut&&pierce&&purge){const volume=cut.times(new D(source.cuttingSeconds).plus(purge)).plus(pierce.times(source.piercingSeconds)).div(60000);usage.gasM3=volume.toDecimalPlaces(6).toNumber();usage.gasPerM3=unit.toDecimalPlaces(6).toNumber();gas=volume.times(unit)}
@@ -91,10 +94,43 @@ function calculate(source, input) {
   return {version:1,rates,components,usage,missing:[...new Set(missing)],warnings,complete:missing.length===0,basis,price,margin,currency:rates.currency,quantity:source.parts.reduce((n,p)=>n+p.nested,0)}
 }
 function normalizeProfileRates(input,kind){
- const scoped={gas:['gasMode','gasVolumeBasis','packVolume','packPrice','bottles','volumePerBottle','usablePct','gasUnitPrice','gasFlowLmin','pierceFlowLmin','purgeSeconds','gasManualCost','gasReason','gasPressureBar','nozzleDiameterMm','headHeightMm','nozzleType','flowReference'],electricity:['electricityMode','powerKw','energyPrice','electricityManualCost','electricityReason']}[kind];
+ const scoped={machine:['machineType','machineModel','tableMode','automation','machineHourly','operatorHourly','setupHourly','laborHourly','powerKw','idlePowerKw','loadPerSheet','unloadPerSheet','exchangePerRun','overlapPct','attendancePct','gasMode','gasVolumeBasis','gasVolumeUnit','packVolume','packPrice','bottles','volumePerBottle','usablePct','gasUnitPrice','gasFlowLmin','pierceFlowLmin','purgeSeconds','gasManualCost','gasReason','gasPressureBar','nozzleDiameterMm','headHeightMm','nozzleType','flowReference','electricityMode','energyPrice','electricityManualCost','electricityReason'],gas:['gasMode','gasVolumeUnit','gasVolumeBasis','packVolume','packPrice','bottles','volumePerBottle','usablePct','gasUnitPrice','gasFlowLmin','pierceFlowLmin','purgeSeconds','gasManualCost','gasReason','gasPressureBar','nozzleDiameterMm','headHeightMm','nozzleType','flowReference','machineModel'],electricity:['electricityMode','powerKw','energyPrice','electricityManualCost','electricityReason']}[kind];
  if(!scoped)return normalizeRates(input);
  const selected={currency:input?.currency,method:'shop',materialMode:'sheet',gasMode:'pack',electricityMode:'estimate',pricing:'margin'};
  for(const key of scoped)if(input?.[key]!==undefined)selected[key]=input[key];
  return normalizeRates(selected);
+}
+function calculate(source,input){
+ const r=normalizeRates(input);if(r.requestedQuantity===null)return calculateBase(source,input);
+ if(source.parts.length!==1)bad('Quantity planning requires a single part type. Import a separate nest for each part type.');
+ if(r.method!=='shop')bad('Choose Shop cost estimate for requested-quantity planning.');
+ const nested=source.parts[0].nested;if(!(nested>0))bad('The report must contain nested parts.');
+ const runs=Math.ceil(+r.requestedQuantity/nested),produced=runs*nested,sheets=runs*source.sheetCount;
+ const required=['loadPerSheet','unloadPerSheet','exchangePerRun','partSetupMinutes','overlapPct','attendancePct','operatorHourly','machineHourly'];
+ if(r.electricityMode==='estimate')required.push('idlePowerKw','powerKw');
+ const labels={loadPerSheet:'Loading minutes per sheet',unloadPerSheet:'Unloading minutes per sheet',exchangePerRun:'Table exchange minutes per nest',partSetupMinutes:'Per-part setup / handling minutes',overlapPct:'Handling overlap percentage',attendancePct:'Operator attendance percentage',idlePowerKw:'Electrical input during setup / handling',operatorHourly:'Operator hourly cost',machineHourly:'Machine hourly overhead',powerKw:'Electrical input during processing'};
+ const missing=required.filter(k=>r[k]===null).map(k=>labels[k]+' (enter 0 only if none or included elsewhere)');
+ if(r.tableMode==='unspecified')missing.push('Choose single or dual table');
+ if(r.machineType==='unspecified')missing.push('Choose machine type');
+ if(r.automation==='unspecified')missing.push('Choose automation configuration');
+ if(r.tableMode!=='dual'&&+r.overlapPct>0)bad('Handling overlap is only supported for dual exchange tables.');
+ const cut=new D(source.totalSeconds).div(60).times(runs),handling=new D(r.loadPerSheet||0).plus(r.unloadPerSheet||0).times(sheets),exchange=new D(r.exchangePerRun||0).times(runs),partWork=new D(r.partSetupMinutes||0).times(produced);
+ const overlap=D.min(new D(source.totalSeconds).div(60),new D(r.loadPerSheet||0).plus(r.unloadPerSheet||0).times(source.sheetCount)).times(Math.max(0,runs-1)).times(r.overlapPct||0).div(100);
+ const elapsed=cut.plus(handling).plus(exchange).plus(partWork).plus(r.setupMinutes||0).minus(overlap);
+ const operatorMinutes=cut.times(r.attendancePct||0).div(100).plus(handling).plus(exchange).plus(partWork);
+ const scaled={...source,sheetCount:sheets,cuttingSeconds:source.cuttingSeconds*runs,piercingSeconds:source.piercingSeconds*runs,totalSeconds:source.totalSeconds*runs,parts:[{...source.parts[0],nested:+r.requestedQuantity}]};
+ const result=calculateBase(scaled,{...input,requestedQuantity:'',machineHourly:'0',powerKw:'0',loadingMinutes:'0',purgeSeconds:r.purgeSeconds===null?'':new D(r.purgeSeconds).times(runs).toString()});
+ if(r.machineHourly==='0')result.warnings.push('Machine overhead is $0. Confirm it is included elsewhere before issuing this quote.');
+ result.rates=r;result.missing.push(...missing);result.warnings=result.warnings.filter(w=>!w.startsWith('Machine processing is $0')&&!w.startsWith('Operator labor covers')&&!w.includes('This quote covers nested quantities only.'));
+ const replace=(name,value)=>{const c=result.components.find(x=>x.name===name);if(c)c.amount=value===null?null:value.toDecimalPlaces(2).toNumber();else result.components.push({name,amount:value===null?null:value.toDecimalPlaces(2).toNumber()})};
+ replace('Machine processing',r.machineHourly===null?null:elapsed.times(r.machineHourly).div(60));
+ replace('Operator labor (processing + loading)',r.operatorHourly===null?null:operatorMinutes.times(r.operatorHourly).div(60));
+ if(r.electricityMode==='estimate'){const kwh=cut.times(r.powerKw||0).plus(elapsed.minus(cut).times(r.idlePowerKw||0)).div(60);replace('Electricity',r.powerKw===null||r.idlePowerKw===null||r.energyPrice===null?null:kwh.times(r.energyPrice));result.usage.energyKwh=kwh.toDecimalPlaces(6).toNumber()}
+ result.production={requested:+r.requestedQuantity,partsPerNest:nested,runs,sheets,produced,extra:produced-Number(r.requestedQuantity),processingMinutes:cut.toDecimalPlaces(6).toNumber(),handlingMinutes:handling.toNumber(),partSetupMinutes:partWork.toNumber(),overlapMinutes:overlap.toDecimalPlaces(6).toNumber(),machineMinutes:elapsed.toDecimalPlaces(6).toNumber()};
+ result.usage.operatorMinutes=operatorMinutes.toDecimalPlaces(6).toNumber();result.usage.loadingMinutes=handling.toNumber();
+ result.warnings.push('Quantity plan repeats complete nests. Material, cutting, piercing and purge cover every run, including extra parts. One-time setup stays fixed; per-part work covers all produced parts. Handling overlap reduces elapsed machine time, not operator work. Manual gas/power and other overhead are whole-job amounts.');
+ result.complete=!result.missing.length&&result.components.every(c=>c.amount!==null);result.basis=null;result.price=null;result.margin=null;delete result.usage.priceBeforeMinimum;delete result.usage.minimumApplied;
+ if(result.complete){const total=result.components.reduce((a,c)=>a.plus(c.amount),new D(0)),raw=r.pricing==='margin'?total.div(new D(1).minus(new D(r.percentage).div(100))):total.times(new D(1).plus(new D(r.percentage).div(100))),price=D.max(raw,r.minimumCharge).toDecimalPlaces(2);if(price.gt(1e9))bad('Quote exceeds the supported amount.');result.basis=total.toNumber();result.price=price.toNumber();result.margin=price.isZero()?null:price.minus(total).div(price).times(100).toDecimalPlaces(2).toNumber();result.usage.priceBeforeMinimum=raw.toDecimalPlaces(2).toNumber();result.usage.minimumApplied=new D(r.minimumCharge).gt(raw)?+r.minimumCharge:0}
+ return result;
 }
 module.exports={calculate,normalizeRates,normalizeProfileRates,purchaseSheetPrice:(total,sheets)=>new D(total).div(sheets).toDecimalPlaces(8).toString()}

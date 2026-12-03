@@ -100,6 +100,10 @@ export default async function handler(req,res){
         if(parent.rates._profile?.kind!==kind)bad('Invalid profile association.')
         rates._profile[key]=parent.id
       }
+      for(const [key,kind] of [['gas_profile_id','gas'],['electricity_profile_id','electricity']])if(['machine','customer'].includes(meta.kind)&&meta[key]){
+        const linked=await own('billet_laser_profiles',meta[key],account);if(linked.rates._profile?.kind!==kind||linked.rates._profile?.archived)bad('Choose an active '+kind+' profile.');if(linked.rates.currency!==rates.currency)bad('Linked profiles must use the same currency.');rates._profile[key]=linked.id;
+      }
+      if(meta.kind==='machine'&&meta.asset_id){const machine=await own('machines',meta.asset_id,account);rates._profile.asset_id=machine.id;}
       if(meta.kind==='customer'){
         rates._profile.customer=text(meta.customer||name,'customer',160,true)
         rates._profile.terms=text(meta.terms||'','terms',2000)
@@ -141,7 +145,7 @@ export default async function handler(req,res){
       for(const [key,kind] of [['customer_id','customer'],['machine_id','machine']])if(body[key]){
         const profile=await own('billet_laser_profiles',body[key],account)
         if(profile.rates._profile?.kind!==kind)bad('Invalid quote profile.')
-        result.profiles[key]={id:profile.id,name:profile.name}
+        result.profiles[key]={id:profile.id,name:profile.name,configuration:profile.rates}
       }
       const details={customer:text(body.customer,'customer',160,true),reference:text(body.reference||'','reference',160),terms:text(body.terms||'','terms',2000),valid_days:body.valid_days??30}
       if(!Number.isInteger(details.valid_days)||details.valid_days<1||details.valid_days>365)bad('Quote validity must be 1–365 days.')

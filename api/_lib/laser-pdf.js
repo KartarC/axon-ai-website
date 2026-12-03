@@ -6,7 +6,7 @@ function customerQuote(q){return {
  date:q.issued_at||q.created_at,validDays:q.valid_days,customer:q.customer,reference:q.reference,
  terms:q.terms,company:q.result.identity?.company||{},user:q.result.identity?.user||{},
  material:q.source.material,thickness:q.source.thicknessMm,program:q.source.program,
- parts:q.source.parts.map(p=>({name:p.name,width:p.widthMm,height:p.heightMm,quantity:p.nested})),
+ parts:q.source.parts.map(p=>({name:p.name,width:p.widthMm,height:p.heightMm,quantity:q.result.production?q.result.quantity:p.nested})),
  total:q.result.price,currency:q.result.currency
 }}
 async function quotePdf(quote){
