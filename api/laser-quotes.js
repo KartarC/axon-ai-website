@@ -77,7 +77,7 @@ export default async function handler(req,res){
         const previous=await own('billet_laser_profiles',body.id,account);if(previous.name.startsWith('__identity_'))bad('Use the identity profile editor.');
         return res.status(200).json((await sb('PATCH',`billet_laser_profiles?id=eq.${body.id}&account_id=eq.${account}`,{rates:{...previous.rates,_profile:{...previous.rates._profile,archived:true,is_default:false}},updated_at:new Date().toISOString()}))[0])
       }
-      const name=text(body.name,'profile name',100,true),rates=normalizeRates(body.rates)
+      const name=text(body.name,'profile name',100,true),rates=require('./_lib/laser-cost').normalizeProfileRates(body.rates,body.profile?.kind||'shop')
       if(name.startsWith('__identity_'))bad('Reserved profile name.');
       const meta=body.profile||{kind:'shop'}
       if(!['shop','customer','machine','gas','electricity','material'].includes(meta.kind))bad('Choose a profile type.')

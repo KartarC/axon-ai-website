@@ -1,7 +1,7 @@
 const Decimal = require('decimal.js')
 const D = Decimal.clone({ precision:32, rounding:Decimal.ROUND_HALF_UP })
 function bad(message) { const e=new Error(message); e.status=400; throw e }
-const numeric=['packVolume','operatorHourly','loadingMinutes','sheetPrice','pricePerKg','density','remnantCredit','machineHourly','setupMinutes','setupHourly','laborMinutes','laborHourly','otherCost','packPrice','bottles','volumePerBottle','usablePct','gasUnitPrice','gasFlowLmin','pierceFlowLmin','purgeSeconds','gasManualCost','powerKw','energyPrice','electricityManualCost','percentage','minimumCharge']
+const numeric=['gasPressureBar','nozzleDiameterMm','headHeightMm','packVolume','operatorHourly','loadingMinutes','sheetPrice','pricePerKg','density','remnantCredit','machineHourly','setupMinutes','setupHourly','laborMinutes','laborHourly','otherCost','packPrice','bottles','volumePerBottle','usablePct','gasUnitPrice','gasFlowLmin','pierceFlowLmin','purgeSeconds','gasManualCost','powerKw','energyPrice','electricityManualCost','percentage','minimumCharge']
 const choices={ method:['shop','hans'],materialMode:['sheet','kg','customer'],gasMode:['pack','unit','manual','included'],electricityMode:['estimate','manual','included'],pricing:['margin','markup'] }
 function normalizeRates(input) {
   if (!input || typeof input!=='object' || Array.isArray(input)) bad('Enter costing settings.')
@@ -16,7 +16,7 @@ function normalizeRates(input) {
     if (!['string','number'].includes(typeof v) || !/^\d+(?:\.\d{1,8})?$/.test(String(v)) || !Number.isFinite(+v) || +v>1e8) bad(`Invalid ${key}; use a non-negative number with at most 8 decimal places.`)
     r[key]=new D(v).toString()
   }
-  for (const key of ['gasReason','electricityReason']) { if (input[key]!=null && typeof input[key]!=='string') bad(`Invalid ${key}.`);r[key]=(input[key]||'').trim().slice(0,300) }
+  for (const key of ['gasReason','electricityReason','nozzleType','flowReference']) { if (input[key]!=null && typeof input[key]!=='string') bad(`Invalid ${key}.`);r[key]=(input[key]||'').trim().slice(0,300) }
   if (r.usablePct!==null && (+r.usablePct<=0 || +r.usablePct>100)) bad('Usable gas must be greater than 0% and at most 100%.')
   if (r.bottles!==null && (!Number.isInteger(+r.bottles)||+r.bottles<1)) bad('Bottle count must be a positive whole number.')
   if (r.percentage!==null && (r.pricing==='margin'?+r.percentage>=100:+r.percentage>1000)) bad('Margin must be below 100%; markup must not exceed 1000%.')
@@ -68,6 +68,7 @@ function calculate(source, input) {
     const cut=get('gasFlowLmin','Cutting gas flow in standard L/min'),pierce=get('pierceFlowLmin','Piercing gas flow in standard L/min'),purge=get('purgeSeconds','Additional gas-on seconds (enter 0 if none)')
     if(unit&&cut&&pierce&&purge){const volume=cut.times(new D(source.cuttingSeconds).plus(purge)).plus(pierce.times(source.piercingSeconds)).div(60000);usage.gasM3=volume.toDecimalPlaces(6).toNumber();usage.gasPerM3=unit.toDecimalPlaces(6).toNumber();gas=volume.times(unit)}
   }
+  if(['pack','unit'].includes(rates.gasMode)&&(!rates.flowReference||!rates.nozzleType||rates.gasPressureBar===null||rates.nozzleDiameterMm===null||rates.headHeightMm===null))warnings.push('Gas flow is an entered estimate. Record cutting pressure, nozzle diameter/type, head stand-off and a measured or manufacturer flow reference to verify it for this job.');
   add('Gas',gas)
   if(gas&&gas.gt(0)&&gas.lt('0.005'))warnings.push('Gas cost is below one cent and rounds to $0.00. Check the supplier volume units and whether the volume is per bottle or per pack.')
   if(rates.method==='shop'&&rates.machineHourly==='0')warnings.push('Machine processing is $0 because the machine hourly rate is zero. Confirm it is included elsewhere.')
@@ -89,4 +90,11 @@ function calculate(source, input) {
   }
   return {version:1,rates,components,usage,missing:[...new Set(missing)],warnings,complete:missing.length===0,basis,price,margin,currency:rates.currency,quantity:source.parts.reduce((n,p)=>n+p.nested,0)}
 }
-module.exports={calculate,normalizeRates,purchaseSheetPrice:(total,sheets)=>new D(total).div(sheets).toDecimalPlaces(8).toString()}
+function normalizeProfileRates(input,kind){
+ const scoped={gas:['gasMode','gasVolumeBasis','packVolume','packPrice','bottles','volumePerBottle','usablePct','gasUnitPrice','gasFlowLmin','pierceFlowLmin','purgeSeconds','gasManualCost','gasReason','gasPressureBar','nozzleDiameterMm','headHeightMm','nozzleType','flowReference'],electricity:['electricityMode','powerKw','energyPrice','electricityManualCost','electricityReason']}[kind];
+ if(!scoped)return normalizeRates(input);
+ const selected={currency:input?.currency,method:'shop',materialMode:'sheet',gasMode:'pack',electricityMode:'estimate',pricing:'margin'};
+ for(const key of scoped)if(input?.[key]!==undefined)selected[key]=input[key];
+ return normalizeRates(selected);
+}
+module.exports={calculate,normalizeRates,normalizeProfileRates,purchaseSheetPrice:(total,sheets)=>new D(total).div(sheets).toDecimalPlaces(8).toString()}

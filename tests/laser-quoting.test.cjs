@@ -113,3 +113,10 @@ test('material purchase profiles derive sheet price and reject invalid sheet cou
  assert.equal((await call(h,'profiles',{name:'Invalid',rates:rates(),profile:{...profile,purchaseSheets:'0'}})).code,400);
  assert.equal((await call(h,'profiles',{name:'Invalid',rates:rates(),profile:{...profile,purchaseSheets:'1.5'}})).code,400);
 });
+
+test('utility profile saves ignore unrelated invalid quote fields and retain nozzle context',async()=>{
+ let stored;const h=handler('owner',async(m,p,b)=>{stored=b;return [{id:I,...b}]});
+ let a=await call(h,'profiles',{name:'Electricity',profile:{kind:'electricity'},rates:rates({usablePct:'0',percentage:'100',energyPrice:'1.4',powerKw:'25'})});assert.equal(a.code,201);assert.equal(stored.rates.energyPrice,'1.4');assert.equal(stored.rates.usablePct,null);
+ a=await call(h,'profiles',{name:'N2',profile:{kind:'gas',gas:'N2'},rates:rates({energyPrice:'bad',percentage:'100',gasPressureBar:'12',nozzleDiameterMm:'2',headHeightMm:'0.8',nozzleType:'Test nozzle',flowReference:'Test measurement'})});assert.equal(a.code,201);assert.equal(stored.rates.energyPrice,null);assert.equal(stored.rates.nozzleType,'Test nozzle');assert.equal(stored.rates.headHeightMm,'0.8');
+ a=await call(h,'profiles',{name:'Invalid N2',profile:{kind:'gas'},rates:rates({usablePct:'0'})});assert.equal(a.code,400);
+});
