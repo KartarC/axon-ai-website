@@ -10,7 +10,7 @@ export function installBuilder(){
  const formCard=$('quoteForm').closest('section.panel');formCard.classList.add('costing-card');formCard.querySelector('.section-heading h2').textContent='Quotation details';
  const help=document.createElement('div');help.className='quote-help builder-only';help.append(workspace.querySelector('.identity-panel'),workspace.querySelector('.guide'));layout.after(help);
  const library=$('quoteList').closest('section.panel');library.classList.add('quote-library');
- const standards=document.createElement('details');standards.className='standards-fold';const standardsTitle=document.createElement('summary');standardsTitle.textContent='Save these settings as a reusable profile';$('profileEditor').before(standards);standards.append(standardsTitle,$('profileEditor'));
+ const standards=document.createElement('details');standards.className='standards-fold';const standardsTitle=document.createElement('summary');standardsTitle.textContent='Create and manage costing profiles';$('profileEditor').before(standards);standards.append(standardsTitle,$('profileEditor'));
  const summaryTitle=aside.querySelector('.summary h2');summaryTitle.textContent='Estimate summary';
  const badge=document.createElement('p');badge.className='estimate-kicker';badge.textContent='INTERNAL PRICING';summaryTitle.before(badge);
 

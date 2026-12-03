@@ -1,11 +1,12 @@
 const Decimal = require('decimal.js')
 const D = Decimal.clone({ precision:32, rounding:Decimal.ROUND_HALF_UP })
 function bad(message) { const e=new Error(message); e.status=400; throw e }
-const numeric=['operatorHourly','loadingMinutes','sheetPrice','pricePerKg','density','remnantCredit','machineHourly','setupMinutes','setupHourly','laborMinutes','laborHourly','otherCost','packPrice','bottles','volumePerBottle','usablePct','gasUnitPrice','gasFlowLmin','pierceFlowLmin','purgeSeconds','gasManualCost','powerKw','energyPrice','electricityManualCost','percentage','minimumCharge']
+const numeric=['packVolume','operatorHourly','loadingMinutes','sheetPrice','pricePerKg','density','remnantCredit','machineHourly','setupMinutes','setupHourly','laborMinutes','laborHourly','otherCost','packPrice','bottles','volumePerBottle','usablePct','gasUnitPrice','gasFlowLmin','pierceFlowLmin','purgeSeconds','gasManualCost','powerKw','energyPrice','electricityManualCost','percentage','minimumCharge']
 const choices={ method:['shop','hans'],materialMode:['sheet','kg','customer'],gasMode:['pack','unit','manual','included'],electricityMode:['estimate','manual','included'],pricing:['margin','markup'] }
 function normalizeRates(input) {
   if (!input || typeof input!=='object' || Array.isArray(input)) bad('Enter costing settings.')
   const r={}
+  r.gasVolumeBasis=input.gasVolumeBasis||'bottle';if(!['bottle','pack'].includes(r.gasVolumeBasis))bad('Choose gas volume basis.')
   for (const [key,allowed] of Object.entries(choices)) { if (!allowed.includes(input[key])) bad(`Choose ${key}.`); r[key]=input[key] }
   if (!['CAD','USD','EUR','GBP'].includes(input.currency)) bad('Choose a supported currency. Currency conversion is not automatic.')
   r.currency=input.currency
@@ -61,13 +62,15 @@ function calculate(source, input) {
     let unit=null
     if(rates.gasMode==='unit')unit=get('gasUnitPrice','Gas price per standard m³')
     else {
-      const pack=get('packPrice','Bottle pack refill price'),bottles=get('bottles','Bottles per pack',true),volume=get('volumePerBottle','Standard m³ of gas per bottle',true),usable=get('usablePct','Usable gas percentage',true)
-      if(pack&&bottles&&volume&&usable){const available=bottles.times(volume).times(usable).div(100);usage.packUsableM3=available.toDecimalPlaces(6).toNumber();unit=pack.div(available)}
+      const pack=get('packPrice','Bottle pack refill price'),bottles=get('bottles','Bottles per pack',true),volume=rates.gasVolumeBasis==='pack'?get('packVolume','Standard m³ of gas for the whole pack',true):get('volumePerBottle','Standard m³ of gas per bottle',true),usable=get('usablePct','Usable gas percentage',true)
+      if(pack&&bottles&&volume&&usable){const available=(rates.gasVolumeBasis==='pack'?volume:bottles.times(volume)).times(usable).div(100);usage.packUsableM3=available.toDecimalPlaces(6).toNumber();unit=pack.div(available)}
     }
     const cut=get('gasFlowLmin','Cutting gas flow in standard L/min'),pierce=get('pierceFlowLmin','Piercing gas flow in standard L/min'),purge=get('purgeSeconds','Additional gas-on seconds (enter 0 if none)')
     if(unit&&cut&&pierce&&purge){const volume=cut.times(new D(source.cuttingSeconds).plus(purge)).plus(pierce.times(source.piercingSeconds)).div(60000);usage.gasM3=volume.toDecimalPlaces(6).toNumber();usage.gasPerM3=unit.toDecimalPlaces(6).toNumber();gas=volume.times(unit)}
   }
   add('Gas',gas)
+  if(gas&&gas.gt(0)&&gas.lt('0.005'))warnings.push('Gas cost is below one cent and rounds to $0.00. Check the supplier volume units and whether the volume is per bottle or per pack.')
+  if(rates.method==='shop'&&rates.machineHourly==='0')warnings.push('Machine processing is $0 because the machine hourly rate is zero. Confirm it is included elsewhere.')
   let electricity=null
   if(rates.electricityMode==='included'){electricity=new D(0);if(!rates.electricityReason)missing.push('Reason electricity is included elsewhere or excluded');warnings.push('Electricity is included elsewhere or excluded: '+rates.electricityReason)}
   else if(rates.electricityMode==='manual')electricity=get('electricityManualCost','Manual electricity charge')
@@ -80,6 +83,7 @@ function calculate(source, input) {
     const total=components.reduce((sum,c)=>sum.plus(c.amount),new D(0))
     const raw=rates.pricing==='margin'?total.div(new D(1).minus(percentage.div(100))):total.times(new D(1).plus(percentage.div(100)))
     const sell=D.max(raw,minimum).toDecimalPlaces(2)
+    usage.priceBeforeMinimum=raw.toDecimalPlaces(2).toNumber();usage.minimumApplied=minimum.gt(raw)?minimum.toNumber():0;
     basis=total.toNumber();price=sell.toNumber();margin=sell.isZero()?null:sell.minus(total).div(sell).times(100).toDecimalPlaces(2).toNumber()
     if(sell.gt(1e9))bad('Quote exceeds the supported amount.')
   }

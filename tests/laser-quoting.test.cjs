@@ -88,3 +88,19 @@ test('Han whole-second exports import alongside millisecond reports',async()=>{
  const f=files();f['xl/worksheets/sheet1.xml']=f['xl/worksheets/sheet1.xml'].replace(/(\d{2}:\d{2}:\d{2}):\d{3}/g,'$1');
  const s=await parseHans(zip(f),'whole-seconds.xlsx');assert.equal(s.cuttingSeconds,1570);assert.equal(s.totalSeconds,2128);
 });
+
+test('whole pack volume is not multiplied by bottle count; legacy per bottle costs remain unchanged',async()=>{
+ const s=await source(),a=calculate(s,rates({packPrice:'318',bottles:'14',gasVolumeBasis:'pack',packVolume:'7500',volumePerBottle:'7500'}));
+ assert.equal(a.usage.packUsableM3,7500);assert.equal(a.usage.gasPerM3,0.0424);
+ const b=calculate(s,rates({packPrice:'318',bottles:'14',volumePerBottle:'7500'}));assert.equal(b.usage.packUsableM3,105000);
+ assert(!calculate(s,rates({gasVolumeBasis:'pack',packVolume:''})).complete);
+ assert.throws(()=>calculate(s,rates({gasVolumeBasis:'invalid'})));
+});
+test('minimum selling charge and zero machine rate are explained',async()=>{
+ const a=calculate(await source(),rates({minimumCharge:'10000',machineHourly:'0'}));assert.equal(a.price,10000);assert.equal(a.usage.minimumApplied,10000);assert(a.usage.priceBeforeMinimum<10000);assert(a.warnings.some(x=>x.includes('machine hourly rate is zero')));
+});
+test('profile archiving is account scoped and rejects managers and identity records',async()=>{
+ assert.equal((await call(handler('manager'),'profiles',{id:I,operation:'archive'})).code,403);
+ assert.equal((await call(handler('owner'),'profiles',{id:I,operation:'archive'})).code,404);
+ const identity=handler('owner',async()=>[{id:I,name:'__identity_company'}]);assert.equal((await call(identity,'profiles',{id:I,operation:'archive'})).code,400);
+});

@@ -70,14 +70,22 @@ export default async function handler(req,res){
       const pdf=await quotePdf(quote)
       return res.status(200).json({filename:'LQ-'+quote.family_id.slice(0,8).toUpperCase()+'-R'+quote.revision+'.pdf',base64:pdf.toString('base64')})
     }
-    if(req.method==='GET'&&action==='profiles')return res.status(200).json((await sb('GET',`billet_laser_profiles?account_id=eq.${account}&order=name.asc`)).filter(p=>!p.name.startsWith('__identity_')))
+    if(req.method==='GET'&&action==='profiles')return res.status(200).json((await sb('GET',`billet_laser_profiles?account_id=eq.${account}&order=name.asc`)).filter(p=>!p.name.startsWith('__identity_')&&!p.rates._profile?.archived))
     if(req.method==='POST'&&action==='profiles'){
       if(!requireRole(ctx,['owner','admin'],res))return
+      if(body.operation==='archive'){
+        const previous=await own('billet_laser_profiles',body.id,account);if(previous.name.startsWith('__identity_'))bad('Use the identity profile editor.');
+        return res.status(200).json((await sb('PATCH',`billet_laser_profiles?id=eq.${body.id}&account_id=eq.${account}`,{rates:{...previous.rates,_profile:{...previous.rates._profile,archived:true,is_default:false}},updated_at:new Date().toISOString()}))[0])
+      }
       const name=text(body.name,'profile name',100,true),rates=normalizeRates(body.rates)
       if(name.startsWith('__identity_'))bad('Reserved profile name.');
       const meta=body.profile||{kind:'shop'}
       if(!['shop','customer','machine','gas','electricity'].includes(meta.kind))bad('Choose a profile type.')
       rates._profile={kind:meta.kind,customer_id:null,machine_id:null}
+      if(meta.kind==='gas')rates._profile.gas=text(meta.gas||'','gas type',30,meta.is_default===true).toUpperCase()
+      if(meta.is_default&&!['gas','electricity'].includes(meta.kind))bad('Defaults are supported for gas and electricity profiles.')
+      rates._profile.is_default=meta.is_default===true
+      if(meta.is_default){const all=await sb('GET',`billet_laser_profiles?account_id=eq.${account}`);if(all.some(p=>p.id!==body.id&&!p.rates._profile?.archived&&p.rates._profile?.is_default&&p.rates._profile.kind===meta.kind&&p.rates.currency===rates.currency&&(meta.kind!=='gas'||p.rates._profile.gas===rates._profile.gas)))bad('A default already exists for this gas or electricity and currency. Edit that profile, or turn off its default first.')}
       for(const [key,kind] of [['customer_id','customer'],['machine_id','machine']])if(meta[key]){
         const parent=await own('billet_laser_profiles',meta[key],account)
         if(parent.rates._profile?.kind!==kind)bad('Invalid profile association.')
