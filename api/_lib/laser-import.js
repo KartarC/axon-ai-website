@@ -57,9 +57,9 @@ function number(value, label, integer = false) {
   return n
 }
 function duration(value) {
-  const match = /^(\d{1,4}):(\d{2}):(\d{2}):(\d{3})$/.exec(value)
-  if (!match || +match[2] > 59 || +match[3] > 59) invalid('Expected Han’s time format HH:MM:SS:mmm.')
-  return +match[1] * 3600 + +match[2] * 60 + +match[3] + +match[4] / 1000
+  const match = /^(\d{1,4}):(\d{2}):(\d{2})(?::(\d{3}))?$/.exec(String(value).trim())
+  if (!match || +match[2] > 59 || +match[3] > 59) invalid('Expected Han’s time format HH:MM:SS or HH:MM:SS:mmm.')
+  return +match[1] * 3600 + +match[2] * 60 + +match[3] + +(match[4] || 0) / 1000
 }
 function dimensions(value) {
   const pair = String(value).split(/\s*[*×x]\s*/i)

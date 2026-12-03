@@ -80,3 +80,11 @@ test('operator processing and batch loading costs work in both methods without a
  assert.throws(()=>calculate(src,rates({operatorHourly:'-1'})));
  assert.throws(()=>calculate(src,rates({loadingMinutes:'-1'})));
 });
+
+test('Han whole-second exports import alongside millisecond reports',async()=>{
+ assert.equal(duration('00:00:41'),41);assert.equal(duration('00:02:47'),167);
+ assert.equal(duration('01:02:03'),3723);assert.equal(duration('00:00:41:123'),41.123);
+ for(const value of ['00:60:00','00:00:60','00:00:41:1','00:00','-1:00:00'])assert.throws(()=>duration(value));
+ const f=files();f['xl/worksheets/sheet1.xml']=f['xl/worksheets/sheet1.xml'].replace(/(\d{2}:\d{2}:\d{2}):\d{3}/g,'$1');
+ const s=await parseHans(zip(f),'whole-seconds.xlsx');assert.equal(s.cuttingSeconds,1570);assert.equal(s.totalSeconds,2128);
+});
