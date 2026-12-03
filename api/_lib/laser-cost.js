@@ -89,4 +89,4 @@ function calculate(source, input) {
   }
   return {version:1,rates,components,usage,missing:[...new Set(missing)],warnings,complete:missing.length===0,basis,price,margin,currency:rates.currency,quantity:source.parts.reduce((n,p)=>n+p.nested,0)}
 }
-module.exports={calculate,normalizeRates}
+module.exports={calculate,normalizeRates,purchaseSheetPrice:(total,sheets)=>new D(total).div(sheets).toDecimalPlaces(8).toString()}

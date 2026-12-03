@@ -104,3 +104,12 @@ test('profile archiving is account scoped and rejects managers and identity reco
  assert.equal((await call(handler('owner'),'profiles',{id:I,operation:'archive'})).code,404);
  const identity=handler('owner',async()=>[{id:I,name:'__identity_company'}]);assert.equal((await call(identity,'profiles',{id:I,operation:'archive'})).code,400);
 });
+
+test('material purchase profiles derive sheet price and reject invalid sheet counts',async()=>{
+ let stored;const h=handler('owner',async(m,p,b)=>{stored=b;return [{id:I,...b}]});
+ const profile={kind:'material',material:'Spring Steel',purchaseTotal:'1450',purchaseSheets:'17',width:'50',height:'6',units:'in'};
+ const a=await call(h,'profiles',{name:'Spring Steel',rates:rates({sheetPrice:'1.51'}),profile});assert.equal(a.code,201);assert.equal(stored.rates.sheetPrice,'85.29411765');assert.equal(stored.rates._profile.purchaseSheets,'17');
+ const src=await source();assert.equal(calculate({...src,sheetCount:1},stored.rates).components[0].amount,85.29);assert.equal(calculate({...src,sheetCount:17},stored.rates).components[0].amount,1450);
+ assert.equal((await call(h,'profiles',{name:'Invalid',rates:rates(),profile:{...profile,purchaseSheets:'0'}})).code,400);
+ assert.equal((await call(h,'profiles',{name:'Invalid',rates:rates(),profile:{...profile,purchaseSheets:'1.5'}})).code,400);
+});

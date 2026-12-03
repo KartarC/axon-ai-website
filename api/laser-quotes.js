@@ -80,8 +80,17 @@ export default async function handler(req,res){
       const name=text(body.name,'profile name',100,true),rates=normalizeRates(body.rates)
       if(name.startsWith('__identity_'))bad('Reserved profile name.');
       const meta=body.profile||{kind:'shop'}
-      if(!['shop','customer','machine','gas','electricity'].includes(meta.kind))bad('Choose a profile type.')
+      if(!['shop','customer','machine','gas','electricity','material'].includes(meta.kind))bad('Choose a profile type.')
       rates._profile={kind:meta.kind,customer_id:null,machine_id:null}
+      if(meta.kind==='material'){
+        const {purchaseSheetPrice}=require('./_lib/laser-cost');
+        const number=(key,positive=true)=>{const v=String(meta[key]??'');if(!/^\d+(?:\.\d{1,8})?$/.test(v)||!Number.isFinite(+v)||+v>1e8||(positive?+v<=0:+v<0))bad('Invalid material '+key+'.');return v};
+        const material=text(meta.material||'','material name',100,true),purchaseTotal=number('purchaseTotal',false),purchaseSheets=number('purchaseSheets'),width=number('width'),height=number('height');
+        if(!Number.isInteger(+purchaseSheets))bad('Material purchase sheet count must be a whole number.');
+        if(!['in','mm'].includes(meta.units))bad('Choose material dimension units.');
+        rates._profile.material=material;Object.assign(rates._profile,{purchaseTotal,purchaseSheets,width,height,units:meta.units});
+        rates.method='shop';rates.materialMode='sheet';rates.sheetPrice=purchaseSheetPrice(purchaseTotal,purchaseSheets);
+      }
       if(meta.kind==='gas')rates._profile.gas=text(meta.gas||'','gas type',30,meta.is_default===true).toUpperCase()
       if(meta.is_default&&!['gas','electricity'].includes(meta.kind))bad('Defaults are supported for gas and electricity profiles.')
       rates._profile.is_default=meta.is_default===true
