@@ -8,7 +8,7 @@ const {chromium}=require('playwright'),{start}=require('./laser-browser-server.c
   const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[]
   page.on('pageerror',e=>errors.push(e.message))
   await page.addInitScript(({account,user})=>{sessionStorage.setItem('axon_access_token','test-token');sessionStorage.setItem('axon_account',JSON.stringify(account));sessionStorage.setItem('axon_role','owner');sessionStorage.setItem('axon_user',JSON.stringify(user));window.print=()=>{window.printCalled=true}},{account:app.account,user:app.user})
-  await page.goto(app.url+'/app/modules/laser-quoting/')
+  await page.goto(app.url+'/app/modules/laser-quoting/#builder')
   await page.getByText('No saved quotations yet.',{exact:false}).waitFor()
   await page.locator('.identity-panel summary').click()
   await page.locator('#company_name').fill('Example Manufacturing');await page.locator('#company_email').fill('quotes@example.com');await page.locator('#savecompanyIdentity').click();await page.getByText('Company profile saved.',{exact:false}).waitFor()

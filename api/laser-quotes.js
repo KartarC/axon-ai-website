@@ -115,7 +115,8 @@ export default async function handler(req,res){
     }
     if(req.method==='GET'&&action==='quotes'){
       if(req.query.id)return res.status(200).json(await own('billet_laser_quotes',req.query.id,account))
-      return res.status(200).json(await sb('GET',`billet_laser_quotes?account_id=eq.${account}&select=id,family_id,revision,customer,reference,status,created_at,issued_at,valid_days,result->price,result->currency&order=created_at.desc&limit=100`))
+      const offset=Number(req.query.offset||0);if(!Number.isSafeInteger(offset)||offset<0)bad('Invalid quote page.');
+      return res.status(200).json(await sb('GET',`billet_laser_quotes?account_id=eq.${account}&select=id,family_id,revision,customer,reference,status,created_at,issued_at,valid_days,result->price,result->currency&order=created_at.desc,id.desc&limit=100&offset=${offset}`))
     }
     if(req.method==='POST'&&action==='import'){
       if(typeof body.file!=='string'||body.file.length>Math.ceil(MAX_FILE/3)*4||body.file.length%4!==0||! /^[A-Za-z0-9+/]*={0,2}$/.test(body.file))bad('Invalid file. Upload a Han’s workbook under 2 MB.')

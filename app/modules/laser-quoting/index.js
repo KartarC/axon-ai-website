@@ -1,3 +1,4 @@
+import { installHub } from './hub.js'
 import { installBuilder } from './builder.js'
 import { customerPicker } from './customers.js'
 import { workflow } from './workflow.js'
@@ -5,10 +6,11 @@ import { draftController } from './draft.js'
 import { requireAuth } from '../../_shared/auth.js'
 import { renderNav } from '../../_shared/nav.js'
 import { hasModule } from '../../_shared/modules.js'
-import { apiGet, apiPost } from '../../_shared/api.js'
+import { apiGet, apiPost, apiPatch } from '../../_shared/api.js'
 const session=requireAuth(), $=id=>document.getElementById(id), form=$('quoteForm')
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 let imported=null, current=null, profiles=[], dirty=false, busy=false, requestId=crypto.randomUUID()
+let hub=null;
 let ownedMachines=[],guided=null, refreshCustomerPicker=()=>{}
 const drafts=draftController({get:apiGet,post:apiPost,notice:message,
  capture:()=>({import_id:imported?.id||null,previous_id:current?.id||null,values:{...Object.fromEntries(new FormData(form)),reviewed:undefined,profileCustomer:$('profileCustomer').value,profileMachine:$('profileMachine').value}}),
@@ -79,7 +81,7 @@ function resultView(result){
   $('issueQuote').hidden=current?.status!=='draft';$('acceptQuote').hidden=current?.status!=='issued';$('declineQuote').hidden=current?.status!=='issued';$('expireQuote').hidden=current?.status!=='issued'||!expired(current);$('acceptQuote').disabled=expired(current)
 }
 function expired(q){return q?.status==='issued'&&Date.now()>=Date.parse(q.issued_at)+q.valid_days*86400000}
-async function refresh(){const rows=await apiGet('/api/laser-quotes?action=quotes');$('quoteList').innerHTML=rows.length?`<table><thead><tr><th>Quote</th><th>Customer</th><th>Reference</th><th>Status</th><th>Total</th><th>Saved</th></tr></thead><tbody>${rows.map(q=>`<tr><td><button class="inline-button" data-quote="${esc(q.id)}">LQ-${esc(q.family_id.slice(0,8).toUpperCase())} / ${q.revision}</button></td><td>${esc(q.customer)}</td><td>${esc(q.reference)}</td><td>${expired(q)?'expired · renewal needed':esc(q.status)}</td><td>${money(q.price,q.currency)}</td><td>${esc(new Date(q.created_at).toLocaleDateString())}</td></tr>`).join('')}</tbody></table>`:'<p class="hint">No saved quotations yet. Import a report to begin.</p>'}
+async function refresh(){const rows=[];let page;do{page=await apiGet('/api/laser-quotes?action=quotes&offset='+rows.length);rows.push(...page)}while(page.length===100);hub?.refresh(rows);$('quoteList').innerHTML=rows.length?`<table><thead><tr><th>Quote</th><th>Customer</th><th>Reference</th><th>Status</th><th>Total</th><th>Saved</th></tr></thead><tbody>${rows.map(q=>`<tr><td><button class="inline-button" data-quote="${esc(q.id)}">LQ-${esc(q.family_id.slice(0,8).toUpperCase())} / ${q.revision}</button></td><td>${esc(q.customer)}</td><td>${esc(q.reference)}</td><td>${expired(q)?'expired · renewal needed':esc(q.status)}</td><td>${money(q.price,q.currency)}</td><td>${esc(new Date(q.created_at).toLocaleDateString())}</td></tr>`).join('')}</tbody></table>`:'<p class="hint">No saved quotations yet. Import a report to begin.</p>'}
 function fill(values){if('gasMode' in values&&!values.refillBasis)values={...values,refillBasis:'same'};if('gasMode' in values&&!values.gasVolumeUnit)values={...values,gasVolumeUnit:'m3'};if('gasMode' in values&&!values.gasVolumeBasis)values={...values,gasVolumeBasis:'bottle',packVolume:''};for(const [key,value]of Object.entries(values)){const el=form.elements.namedItem(key);if(el&&el.type!=='checkbox'){el.value=value??'';delete el.dataset.origin;el.closest('label')?.querySelector('.autofill-note')?.remove()}}visibility()}
 async function loadQuote(id){$('customerPrint').innerHTML='';current=await apiGet('/api/laser-quotes?action=quotes&id='+encodeURIComponent(id));imported={id:current.import_id,source:current.source};fill({...current.result.rates,customer:current.customer,reference:current.reference,valid_days:current.valid_days,terms:current.terms});$('profileCustomer').value=current.result.profiles?.customer_id?.id||'';$('profileMachine').value=current.result.profiles?.machine_id?.id||'';form.elements.reviewed.checked=false;dirty=false;sourceView();resultView(current.result);requestId=crypto.randomUUID();guided?.restoreReview();message('Saved revision opened. Editing and saving creates a new revision.');window.scrollTo({top:0,behavior:'smooth'})}
 function printQuote(){if(!current||dirty)return;const q=current,s=q.source;const date=q.issued_at||q.created_at;const expiry=new Date(new Date(date).getTime()+q.valid_days*86400000);$('customerPrint').innerHTML=`<h1>${esc(session.account.name)} — Quotation</h1><p><strong>LQ-${esc(q.family_id.slice(0,8).toUpperCase())} · Revision ${q.revision}${q.status==='draft'?' · DRAFT':''}</strong><br>Date: ${esc(new Date(date).toLocaleDateString())}<br>Valid through: ${esc(expiry.toLocaleDateString())}</p><p>Prepared for: <strong>${esc(q.customer)}</strong><br>Reference: ${esc(q.reference||'—')}</p><p>${esc(s.material)} · ${s.thicknessMm} mm · laser cutting</p><table><thead><tr><th>Part</th><th>Size (mm)</th><th>Quantity</th></tr></thead><tbody>${s.parts.map(p=>`<tr><td>${esc(p.name)}</td><td>${p.widthMm} × ${p.heightMm}</td><td>${q.result.production?q.result.quantity:p.nested}</td></tr>`).join('')}</tbody></table><p class="print-total">Batch total: ${money(q.result.price,q.result.currency)} ${esc(q.result.currency)}</p><p>Taxes excluded. Price applies to the complete batch and quantities shown.</p><p>How this quote is prepared: material requirements and the imported production report inform processing time and estimated utility use. Setup, any additional operations and commercial terms are reflected in the batch price. Utility use is estimated; the quote applies to the quantities and material shown.</p><p class="print-terms">${esc(q.terms)}</p>`;window.print()}
@@ -90,7 +92,7 @@ if(session){
   if(!hasModule(session.account,'laser-quoting')){location.replace('/app/billing.html?module=laser-quoting')}
   else if(!['owner','admin','manager'].includes(session.role)){message('Quoting is available to owners, admins and managers. Ask your company administrator to update your role.',true)}
   else{
-    $('workspace').hidden=false;buildFields();guided=workflow({getState:()=>({imported,current,dirty}),get:apiGet,post:apiPost,run,notice:message,reload:loadQuote});guided.update();installBuilder();$('profileEditor').hidden=!['owner','admin'].includes(session.role)
+    $('workspace').hidden=false;buildFields();guided=workflow({getState:()=>({imported,current,dirty}),get:apiGet,post:apiPost,run,notice:message,reload:loadQuote});guided.update();installBuilder();hub=installHub({get:apiGet,post:apiPost,patch:apiPatch,customersUpdated:()=>refreshCustomerPicker(),profiles:()=>profiles,updated:p=>{profiles=profiles.filter(x=>x.id!==p.id);profiles.push(p);renderProfiles()},sections,role:session.role});$('profileEditor').hidden=!['owner','admin'].includes(session.role)
     run(async()=>{profiles=await apiGet('/api/laser-quotes?action=profiles');try{ownedMachines=await apiGet('/api/machines')}catch(_){ownedMachines=[]}renderProfiles();applyUtilityDefaults();await loadIdentity();await refresh();await drafts.init()})
     refreshCustomerPicker=customerPicker({root:$('customerPicker'),field:form.elements.customer,get:apiGet,post:apiPost,profiles:()=>profiles,changed:()=>{ $('profileCustomer').value='';markDirty() }})
     form.addEventListener('input',markDirty);form.addEventListener('change',visibility)
@@ -162,6 +164,7 @@ function autofillReport(source){
  if(source.sheetCount>0)suggest('sheetPrice',String(Number((source.charges.material/source.sheetCount).toFixed(8))))
 }
 function renderProfiles(){
+ hub?.renderProfiles()
  refreshCustomerPicker()
  if($('materialProfile')){const selected=$('materialProfile').value;$('materialProfile').innerHTML='<option value="">Choose a material</option>'+profiles.filter(p=>p.rates._profile?.kind==='material').map(p=>`<option value="${esc(p.id)}">${esc(p.name)} · ${money(+p.rates.sheetPrice,p.rates.currency)} / sheet</option>`).join('');$('materialProfile').value=selected}
  for(const [id,kind]of [['gasProfile','gas'],['linkedGas','gas'],['linkedElectricity','electricity'],['quoteMachine','machine']]){const selected=$(id).value;$(id).innerHTML='<option value="">Choose a saved '+kind+' profile</option>'+profiles.filter(p=>p.rates._profile?.kind===kind).map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');$(id).value=selected}

@@ -51,3 +51,5 @@ html[data-app-theme=dark] #app-nav .anav-link.active{background:#202226;color:#f
 
 /* Compact desktop rhythm; touch targets remain generous on phones. */
 @media(min-width:769px){.anav-top{padding:12px 14px 6px}html[data-app-theme] .anav-account{padding:2px 18px 8px}.nav-search{margin-bottom:6px}.anav-group{padding:4px 0}html[data-app-theme] .anav-link{min-height:32px;padding:6px 10px}.anav-group>summary{padding:7px 8px}html[data-app-theme] .anav-footer{padding:8px 12px}.anav-theme{margin-bottom:4px}.anav-theme button{min-height:32px}}
+
+.quote-subnav{padding-left:18px;border-left:1px solid var(--shell-border,#dce3eb);margin-left:20px}.quote-subnav .anav-link{font-size:.82rem}@media(min-width:769px){html[data-sidebar=collapsed] .quote-subnav{display:none}}
