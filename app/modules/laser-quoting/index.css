@@ -36,3 +36,5 @@ html[data-app-theme=dark] #reviewDocument{background:var(--shell-surface);color:
 @media(max-width:600px){.quote-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.hub-profile-dialog .fields{grid-template-columns:1fr}.hub-profile-dialog{padding:16px}}
 
 #workspace:is([data-view=dashboard],[data-view=customers],[data-view=machines])>.builder-bar{display:none}
+
+.hub-profile-dialog{position:fixed;inset:0;margin:auto;max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px)}
